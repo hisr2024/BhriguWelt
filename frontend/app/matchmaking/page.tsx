@@ -374,7 +374,7 @@ function MatchmakingInner() {
             {mode === 'bond' && (
               <div className="lg:col-span-2">
                 <GenZCard variant="glass">
-                  <RelationPicker value={relation} onChange={setRelation} otherName={person2.name} />
+                  <RelationPicker value={relation} onChange={setRelation} otherName={person2.name} ownName={person1.name} />
                 </GenZCard>
               </div>
             )}

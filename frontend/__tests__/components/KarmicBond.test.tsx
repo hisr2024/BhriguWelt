@@ -29,13 +29,15 @@ describe('KarmicBondView', () => {
     localStorage.setItem('predictionViewMode', 'astrologer');
     render(<KarmicBondView result={RESULT} nameA="Asha" nameB="Ravi" />);
     expect(screen.getByText(/Rahu is in Capricorn/)).toBeInTheDocument();
+    expect(screen.getByText('Source: modern synthesis')).toBeInTheDocument();
   });
 });
 
 describe('RelationPicker', () => {
   it('marks the chosen relation', () => {
     const onChange = jest.fn();
-    render(<RelationPicker value="partner" onChange={onChange} otherName="Ravi" />);
+    render(<RelationPicker value="partner" onChange={onChange} otherName="Ravi" ownName="Asha" />);
+    expect(screen.getByText(/Ravi is Asha/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Partner' })).toHaveAttribute('aria-pressed', 'true');
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Father' })); });
     expect(onChange).toHaveBeenCalledWith('father');
