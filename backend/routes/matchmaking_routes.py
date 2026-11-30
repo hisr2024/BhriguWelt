@@ -415,3 +415,96 @@ def get_remedies():
     except Exception as e:
         log_exception(logger, e, context="matchmaking.remedies")
         return error_response("Remedies generation failed. Please try again later.", 500)
+
+
+@bp.route('/karmic-bond', methods=['POST'])
+def karmic_bond():
+    """
+    Shared karmic journey of two people: computed links between the two charts,
+    plus a short reading written once per pair and relation, then cached.
+
+    Request JSON: {"person1": {birth details, name}, "person2": {...},
+                   "relation": "father|mother|child|sibling|partner|friend|colleague|teacher|other",
+                   "reading": true}
+    person2 is the person1's <relation>.
+    """
+    import json
+    from services.karmic_bond import RELATIONS, compare, reading_prompt
+    from services.matchmaking_service import _coords
+    try:
+        data = request.get_json(silent=True) or {}
+        p1, p2 = data.get('person1') or {}, data.get('person2') or {}
+        relation = str(data.get('relation') or 'other').lower()
+        if relation not in RELATIONS:
+            return error_response('Unknown relation', 400)
+        for p in (p1, p2):
+            if not p.get('date_of_birth') or not p.get('place_of_birth'):
+                return error_response('Date and place of birth are needed for both people', 400)
+        calculator = get_astrology_calculator()
+        if not calculator:
+            return dependency_error_response(get_astrology_dependency_error())
+
+        def chart_of(p):
+            lat, lon = _coords(p)
+            chart = calculator.calculate_birth_chart(
+                date_of_birth=p['date_of_birth'], time_of_birth=p.get('time_of_birth') or '12:00',
+                place=p['place_of_birth'], latitude=lat, longitude=lon, timezone_override=p.get('timezone') or None)
+            if isinstance(chart, dict) and chart.get('error'):
+                raise ValueError(chart['error'].get('message', 'Birth chart could not be calculated'))
+            return chart
+
+        name1 = sanitize_input(str(p1.get('name') or '').strip())[:40] or 'Person 1'
+        name2 = sanitize_input(str(p2.get('name') or '').strip())[:40] or 'Person 2'
+        result = compare(chart_of(p1), chart_of(p2), relation, name1, name2,
+                         timed_a=bool(p1.get('time_of_birth')), timed_b=bool(p2.get('time_of_birth')))
+
+        result['reading'] = None
+        if data.get('reading', True) and result['links']:
+            result['reading'] = _karmic_bond_reading(result, p1, p2, relation, name1, name2, reading_prompt, json)
+        return jsonify({'status': 'success', **result}), 200
+    except ValueError as e:
+        return error_response(str(e), 400)
+    except Exception as e:
+        log_exception(logger, e, context="matchmaking.karmic_bond")
+        return error_response("The karmic bond could not be worked out. Please try again later.", 500)
+
+
+def _karmic_bond_reading(result, p1, p2, relation, name1, name2, reading_prompt, json):
+    """Written once per pair, relation and names; later requests read it from the database."""
+    from models import BhriguPredictionCache, db
+    from services.matchmaking_service import _coords
+    key = {
+        'date_of_birth': f"{p1.get('date_of_birth')}|{p2.get('date_of_birth')}",
+        'time_of_birth': f"{p1.get('time_of_birth') or ''}|{p2.get('time_of_birth') or ''}",
+        'latitude': f"{_coords(p1)[0]}|{_coords(p2)[0]}",
+        'longitude': f"{_coords(p1)[1]}|{_coords(p2)[1]}",
+        'place_of_birth': f"{p1.get('place_of_birth')}|{p2.get('place_of_birth')}",
+    }
+    digest = BhriguPredictionCache.create_hash(key, 'karmic_bond', f"{relation}|{name1}|{name2}|bond:1")
+    try:
+        row = BhriguPredictionCache.query.filter_by(birth_data_hash=digest, category='karmic_bond').first()
+        if row:
+            row.access_count = (row.access_count or 0) + 1
+            db.session.commit()
+            return json.loads(row.prediction_data).get('reading')
+    except Exception as e:  # a cache problem must not block the reading
+        db.session.rollback()
+        logger.warning("Karmic bond cache read failed: %s", e)
+    try:
+        from services.openai_service import get_openai_service
+        text = get_openai_service().generate_prediction(reading_prompt(result, name1, name2), {'category': 'karmic_bond'},
+                                                        max_tokens=700, allow_fallback=False)
+    except Exception as e:
+        logger.warning("Karmic bond reading unavailable: %s", e)
+        return None
+    text = text.get('text') if isinstance(text, dict) else text
+    if not text or not str(text).strip():
+        return None
+    try:
+        db.session.add(BhriguPredictionCache(birth_data_hash=digest, category='karmic_bond', question=relation,
+                                             prediction_data=json.dumps({'reading': text}), ai_model='karmic_bond'))
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        logger.warning("Karmic bond cache write failed: %s", e)
+    return text

@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import { unlockHref } from '@/lib/unlockRedirect';
 import PlaceSearchField from '@/app/components/PlaceSearchField';
 import type { PlaceMatch } from '@/lib/api';
+import { KarmicBondView, RelationPicker, type BondResult, type Relation } from '@/app/components/KarmicBond';
 
 interface MatchResult {
   total_score: number;
@@ -79,6 +80,9 @@ function MatchmakingInner() {
     place_of_birth: '',
   });
   const [result, setResult] = useState<MatchResult | null>(null);
+  const [mode, setMode] = useState<'compatibility' | 'bond'>('compatibility');
+  const [relation, setRelation] = useState<Relation>('partner');
+  const [bond, setBond] = useState<BondResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [useMyProfile, setUseMyProfile] = useState(false);
   const { encryptionKey, isSetup, isLoading:  encryptionLoading, isUnlocked } = useEncryption();
@@ -146,6 +150,23 @@ function MatchmakingInner() {
     }
   };
 
+  const calculateBond = async () => {
+    setStep('loading');
+    setError(null);
+    try {
+      const response = await api.post('/api/matchmaking/karmic-bond', { person1, person2, relation, reading: true });
+      if (response.data.status === 'success') {
+        setBond(response.data);
+        setStep('result');
+      } else {
+        throw new Error(response.data.message || 'The karmic bond could not be worked out');
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'The karmic bond could not be worked out');
+      setStep('input');
+    }
+  };
+
   const getScoreColor = (percentage: number) => {
     if (percentage >= 75) return 'text-green-400';
     if (percentage >= 50) return 'text-yellow-400';
@@ -185,11 +206,30 @@ function MatchmakingInner() {
             <UnionIcon size={44} />
           </div>
           <GenZBadge variant="neon" size="lg" className="mb-4" pulse>
-            Kundali matching
+            {mode === 'bond' ? 'Karmic bond' : 'Kundali matching'}
           </GenZBadge>
-          <h1 className="genz-title mb-2">Compatibility</h1>
-          <p className="text-white/70">Ashtakoot Guna Milan - 36 Point System</p>
+          <h1 className="genz-title mb-2">{mode === 'bond' ? 'Shared karmic journey' : 'Compatibility'}</h1>
+          <p className="text-white/70">
+            {mode === 'bond'
+              ? 'What links two lives: family, partner, friend or anyone who comes into yours'
+              : 'Ashtakoot Guna Milan - 36 Point System'}
+          </p>
         </motion. div>
+
+        <div role="tablist" aria-label="Match type" className="mx-auto mb-8 grid max-w-sm grid-cols-2 gap-1 rounded-full border border-[color:var(--line)] p-1">
+          {([['compatibility', 'Compatibility'], ['bond', 'Karmic bond']] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mode === id}
+              onClick={() => { setMode(id); setStep('input'); setError(null); }}
+              className={`h-11 rounded-full text-sm transition-colors ${mode === id ? 'bg-gold-300/20 text-ivory' : 'text-ivory-2 hover:text-ivory'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
 
         {error && (
           <GenZCard variant="glass" className="mb-6 border-red-500/30">
@@ -331,17 +371,25 @@ function MatchmakingInner() {
               </div>
             </GenZCard>
 
+            {mode === 'bond' && (
+              <div className="lg:col-span-2">
+                <GenZCard variant="glass">
+                  <RelationPicker value={relation} onChange={setRelation} otherName={person2.name} />
+                </GenZCard>
+              </div>
+            )}
+
             {/* Calculate Button */}
             <div className="lg:col-span-2 text-center">
               <GenZButton
                 variant="primary"
                 size="lg"
-                onClick={calculateCompatibility}
-                disabled={! person1.date_of_birth || !person2.date_of_birth}
+                onClick={mode === 'bond' ? calculateBond : calculateCompatibility}
+                disabled={!person1.date_of_birth || !person2.date_of_birth || (mode === 'bond' && (!person1.place_of_birth || !person2.place_of_birth))}
                 className="px-12"
               >
                 <Heart className="w-5 h-5 mr-2" />
-                Calculate Compatibility
+                {mode === 'bond' ? 'See our karmic bond' : 'Calculate Compatibility'}
               </GenZButton>
             </div>
           </div>
@@ -350,12 +398,23 @@ function MatchmakingInner() {
         {step === 'loading' && (
           <GenZCard variant="glass" className="text-center py-16">
             <Loader2 className="w-16 h-16 text-pink-500 animate-spin mx-auto mb-6" />
-            <h2 className="text-2xl font-bold text-white mb-2">Analyzing Cosmic Connection...</h2>
-            <p className="text-white/70">Calculating Ashtakoot compatibility</p>
+            <h2 className="text-2xl font-bold text-white mb-2">{mode === 'bond' ? 'Reading both charts…' : 'Analyzing Cosmic Connection...'}</h2>
+            <p className="text-white/70">{mode === 'bond' ? 'Finding what links your two lives' : 'Calculating Ashtakoot compatibility'}</p>
           </GenZCard>
         )}
 
-        {step === 'result' && result && (
+        {step === 'result' && mode === 'bond' && bond && (
+          <div className="space-y-6">
+            <KarmicBondView result={bond} nameA={person1.name || 'Person 1'} nameB={person2.name || 'Person 2'} />
+            <div className="text-center">
+              <GenZButton variant="outline" size="lg" onClick={() => setStep('input')}>
+                Compare someone else
+              </GenZButton>
+            </div>
+          </div>
+        )}
+
+        {step === 'result' && mode === 'compatibility' && result && (
           <div className="space-y-6">
             {/* Main Score */}
             <GenZCard variant="gradient" className="text-center py-8">

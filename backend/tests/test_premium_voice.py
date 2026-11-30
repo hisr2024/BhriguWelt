@@ -116,6 +116,7 @@ def test_store_outage_keeps_last_answer(monkeypatch):
     ('/api/insights/horoscope/yearly', True),
     ('/api/insights/weekly', True),
     ('/api/matchmaking/compatibility', True),
+    ('/api/matchmaking/karmic-bond', True),
     ('/api/astrology/birth-chart', False),
 ])
 def test_premium_paths(path, premium):

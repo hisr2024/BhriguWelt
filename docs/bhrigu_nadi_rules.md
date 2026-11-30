@@ -127,6 +127,23 @@ Source read: C. S. Patel, *Predicting through Navamsa and Nadi Astrology*, which
 - "Star quarters" in vv. 3021–23 is read as the Moon's own quarter of the star. The whole star is dated and that quarter is marked as the strongest stretch, so either reading is covered.
 - The second clause of Book 2, v. 245 is printed as "a planet posited in the sign together with the 7th lord" and is read as a planet in the same sign as the 7th lord.
 
+## Shared karmic journey of two people (Match tab)
+
+`backend/services/karmic_bond.py`, endpoint `POST /api/matchmaking/karmic-bond` (Premium). The reader picks who the other person is (father, mother, child, sibling, partner, friend, colleague, teacher, someone else). Links computed between the two charts:
+
+| Link | What it checks | Provenance |
+|---|---|---|
+| Relation place | The other's Moon or Lagna in the reader's house of that relation (father 9, mother 4, child 5, sibling 3/11, partner 7, friend 11, colleague 10/6, teacher 9/5), or on the reader's significator of it (Sun, Moon, Jupiter, Mars, Venus, Saturn) | classical bhava and karaka, applied across charts |
+| Nodes | Rahu or Ketu of one on the Sun, Moon or Lagna of the other; within 5° marked tight | modern synthesis |
+| Saturn | Saturn of one on, or aspecting by sign, the Moon or Lagna of the other; sitting on it outranks an aspect | modern synthesis |
+| Soul planets | Atmakaraka of one on the other's Atmakaraka, Darakaraka or Lagna | Jaimini, applied across charts |
+| House overlay | The house each one's Moon falls in from the other's Lagna; 5, 6, 8, 9, 12 counted as karmic | classical bhava, applied across charts |
+| Birth stars | Tara both ways (as in Ashtakoot Tara); a shared lord of the two birth stars | classical |
+| Jupiter | One's Moon or Sun with or in trine to the other's Jupiter | tradition-attributed (BNN) |
+| Periods | Both in the same mahadasha now, or in mutually friendly ones | classical |
+
+A link found both ways is said once. The summary counts karmic links (relation, nodes, Saturn, soul, karmic houses): 4 or more deep, 2–3 marked, else light. No dates are predicted, in line with the back-test below. The AI writes a short reading from these links only, in plain words, once per pair, relation and names; it is stored in `bhrigu_prediction_cache` (category `karmic_bond`). Without a birth time, Lagna and house links are left out.
+
 ## Back-test against documented lives (28 Nov 2026)
 
 **Result: the dated windows did not beat chance.** Read this before describing the app's predictions as accurate.
