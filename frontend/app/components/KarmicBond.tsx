@@ -47,12 +47,12 @@ const TONE: Record<BondLink['tone'], { label: string; cls: string }> = {
 };
 
 /** Relation picker: who the second person is to the first. */
-export function RelationPicker({ value, onChange, otherName }: {
-  value: Relation; onChange: (r: Relation) => void; otherName: string;
+export function RelationPicker({ value, onChange, otherName, ownName = '' }: {
+  value: Relation; onChange: (r: Relation) => void; otherName: string; ownName?: string;
 }) {
   return (
     <fieldset>
-      <legend className="mb-3 text-sm text-ivory-2">{otherName || 'Person 2'} is Person 1&rsquo;s&hellip;</legend>
+      <legend className="mb-3 text-sm text-ivory-2">{otherName || 'Person 2'} is {ownName || 'Person 1'}&rsquo;s&hellip;</legend>
       <div className="flex flex-wrap gap-2">
         {RELATIONS.map((r) => (
           <button
@@ -120,7 +120,10 @@ export function KarmicBondView({ result, nameA, nameB }: { result: BondResult; n
               </span>
               <p className="mt-2 text-sm text-ivory">{l.simple}</p>
               {astro && (
-                <p className="mt-2 text-xs text-ivory-muted">{l.astro} <span className="italic">({l.provenance})</span></p>
+                <>
+                  <p className="mt-2 text-xs text-ivory-muted">{l.astro}</p>
+                  <p className="mt-1 text-[0.7rem] italic text-ivory-muted">Source: {l.provenance}</p>
+                </>
               )}
             </li>
           ))}
