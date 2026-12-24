@@ -119,7 +119,8 @@ class AIService:
             # Get AI response
             response = self.openai.generate_prediction(
                 prompt,
-                astrological_data,
+                # Already in the prompt, beside the question.
+                {k: v for k, v in astrological_data.items() if k != 'verified_chart'},
                 max_tokens=int(os.getenv('AI_MAX_TOKENS_CHAT', '800'))
             )
             
@@ -280,6 +281,10 @@ class AIService:
                 content = msg.get('content', '')
                 context += f"{role}: {content}\n"
 
+        # The computed chart goes last, right before the question.
+        if data.get('verified_chart'):
+            context = f"{context}\n{data['verified_chart']}\n"
+
         # Use enhanced AI Guide engine if available
         wisdom_context = ""
         query_category = "general"
@@ -289,6 +294,9 @@ class AIService:
                 # Use the new AI chat context method
                 ai_context = self.core_wisdom.get_ai_chat_context(message, data)
                 wisdom_context = ai_context.get('system_prompt', '')
+                # The engine ends with a list of labels ("Bhrigu Samhita - Saturn
+                # principles") that the model copied as if they were citations.
+                wisdom_context = wisdom_context.split('**Sources:**')[0].rstrip()
                 query_category = ai_context.get('query_category', 'general')
 
                 # If we got a full system prompt, use it directly

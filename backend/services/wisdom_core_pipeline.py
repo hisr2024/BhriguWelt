@@ -155,6 +155,7 @@ def build_chart_facts(birth_data: Dict[str, Any]) -> Dict[str, Any]:
         dasha_fact = {
             'maha_dasha': dasha.get('maha_dasha'),
             'years_remaining': dasha.get('years_remaining'),
+            'maha_start': dasha.get('maha_start'),
             'maha_end': dasha.get('maha_end'),
             'antar_dasha': dasha.get('antar_dasha'),
             'antar_start': dasha.get('antar_start'),
@@ -559,18 +560,172 @@ _SENTENCE_SPLIT_RE = re.compile(r'(?<=[.!?])\s+(?=[A-Z0-9"“(\u0900-\u097F])|(?
 
 
 def remove_false_sentences(text: str, facts: Dict[str, Any]) -> Tuple[str, List[str]]:
-    """Drop every sentence that makes a claim contradicting the chart."""
+    """
+    Drop every sentence that makes a claim contradicting the chart, and put
+    the computed dates where a running dasha was given wrong ones. Line breaks
+    and headings are kept as they were.
+    """
     if not text:
         return text, []
+    text, removed = correct_dasha_dates(text.strip(), facts)
     kept: List[str] = []
-    removed: List[str] = []
-    for sentence in _SENTENCE_SPLIT_RE.split(text.strip()):
+    start = 0
+    ends = [(m.start(), m.end()) for m in _SENTENCE_SPLIT_RE.finditer(text)] + [(len(text), len(text))]
+    for stop, following in ends:
+        sentence, gap = text[start:stop], text[stop:following]
+        start = following
         problems = find_false_claims(sentence, facts)
         if problems:
             removed.extend(p[1] for p in problems)
+            # A paragraph break after a dropped sentence must survive it.
+            if '\n' in gap and kept:
+                kept[-1] = kept[-1].rstrip() + gap
         else:
-            kept.append(sentence)
-    return " ".join(kept).strip(), removed
+            kept.append(sentence + (gap or (' ' if following < len(text) else '')))
+    return "".join(kept).strip(), removed
+
+
+# ---------------------------------------------------------------------------
+# Dasha dates
+# ---------------------------------------------------------------------------
+
+_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+           'August', 'September', 'October', 'November', 'December']
+_MONTH_RE = '|'.join(rf'{m[:3]}(?:{m[3:]})?' if len(m) > 3 else m for m in _MONTHS)
+_DATE_RE = (rf'(?:\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTH_RE})\.?,?\s+\d{{4}}'
+            rf'|(?:{_MONTH_RE})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}|(?:{_MONTH_RE})\.?\s+\d{{4}})')
+_DATE_RANGE_RE = re.compile(rf'({_DATE_RE})(\s*(?:to|until|till|through|and|–|—|-|→)\s*)({_DATE_RE})', re.I)
+_UNTIL_RE = re.compile(rf'(\b(?:until|till|ends(?:\s+(?:on|in))?|ending(?:\s+(?:on|in))?)\s+)({_DATE_RE})', re.I)
+_PAIR_RE = re.compile(rf'\b({_PLANET_RE})\s*[-–—/]\s*({_PLANET_RE})\b', re.I)
+_SUB_RE = re.compile(rf'\b({_PLANET_RE})\s+(?:antar\s?dasha|bhukti|sub-?period)', re.I)
+_MAIN_RE = re.compile(rf'\b({_PLANET_RE})\s+(?:maha\s?dasha|main\s+period|dasha)', re.I)
+
+
+def _read_date(raw: str) -> Optional[Tuple[int, int, Optional[int]]]:
+    """(year, month, day or None) of a date as written in a reading."""
+    iso = re.fullmatch(r'(\d{4})-(\d{2})-(\d{2})', raw)
+    if iso:
+        return int(iso[1]), int(iso[2]), int(iso[3])
+    month = re.search(r'[A-Za-z]{3}', re.sub(r'\d+(?:st|nd|rd|th)', '', raw))
+    year = re.search(r'\d{4}', raw)
+    if not month or not year:
+        return None
+    number = next(i for i, m in enumerate(_MONTHS, 1) if m[:3].lower() == month[0].lower())
+    day = re.search(r'\b(\d{1,2})(?:st|nd|rd|th)?\b', raw.replace(year[0], ''))
+    return int(year[0]), number, int(day[1]) if day else None
+
+
+def _says(raw: str, iso: str) -> bool:
+    """True when `raw` is the computed date, at the precision it is written."""
+    said = _read_date(raw)
+    y, m, d = (int(x) for x in iso.split('-'))
+    return said is not None and said[:2] == (y, m) and said[2] in (None, d)
+
+
+def _write_like(raw: str, iso: str) -> str:
+    """The computed date, as precise as the one it replaces."""
+    if re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+        return iso
+    y, m, d = (int(x) for x in iso.split('-'))
+    said = _read_date(raw)
+    day = f'{d} ' if said and said[2] else ''
+    return f'{day}{_MONTHS[m - 1]} {y}'
+
+
+def _span_meant(sentence: str, dasha: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """The computed (start, end) of the RUNNING period a sentence speaks of.
+
+    None when it speaks of another period, or of more than one: those dates
+    are not in the facts, so they are left alone.
+    """
+    maha, antar = dasha.get('maha_dasha'), dasha.get('antar_dasha')
+    pairs = {(a.title(), b.title()) for a, b in _PAIR_RE.findall(sentence)}
+    subs = {p.title() for p in _SUB_RE.findall(sentence)}
+    mains = {p.title() for p in _MAIN_RE.findall(sentence)}
+    if pairs or subs:
+        if pairs <= {(maha, antar)} and subs <= {antar} and mains <= {maha, antar}:
+            return dasha.get('antar_start'), dasha.get('antar_end')
+        return None
+    if mains == {maha}:
+        return dasha.get('maha_start'), dasha.get('maha_end')
+    return None
+
+
+def correct_dasha_dates(text: str, facts: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """
+    Put the computed dates of the running mahadasha or antardasha where the
+    text gives others. The model is given the right dates and still miscopies
+    them: one reading gave Moon-Mercury 24 months, when it always lasts 17.
+
+    Example:
+        "Moon-Mercury (2025-01-23 to 2027-01-22)" with a computed antardasha of
+        2025-08-22 to 2027-01-22 becomes "Moon-Mercury (2025-08-22 to 2027-01-22)".
+    """
+    dasha = facts.get('dasha') or {}
+    if not text or not dasha.get('maha_dasha'):
+        return text, []
+    fixed: List[str] = []
+
+    def in_sentence(sentence: str) -> str:
+        start, end = _span_meant(sentence, dasha) or (None, None)
+        if not start or not end:
+            return sentence
+
+        def swap_range(m: 're.Match[str]') -> str:
+            if _says(m[1], start) and _says(m[3], end):
+                return m[0]
+            fixed.append(f"the period runs {start} to {end}, not {m[0]}")
+            return f'{_write_like(m[1], start)}{m[2]}{_write_like(m[3], end)}'
+
+        def swap_end(m: 're.Match[str]') -> str:
+            if _says(m[2], end):
+                return m[0]
+            fixed.append(f"the period ends {end}, not {m[2]}")
+            return f'{m[1]}{_write_like(m[2], end)}'
+
+        if _DATE_RANGE_RE.search(sentence):
+            return _DATE_RANGE_RE.sub(swap_range, sentence)
+        return _UNTIL_RE.sub(swap_end, sentence)
+
+    out, start = [], 0
+    for m in _SENTENCE_SPLIT_RE.finditer(text):
+        out += [in_sentence(text[start:m.start()]), m.group(0)]
+        start = m.end()
+    out.append(in_sentence(text[start:]))
+    return "".join(out), fixed
+
+
+def dignity_line(facts: Dict[str, Any]) -> str:
+    """'Saturn exalted, Mars debilitated', computed from the signs."""
+    parts = []
+    for name, fact in (facts.get('planets') or {}).items():
+        sign = fact.get('sign')
+        if EXALTATION.get(name) == sign:
+            parts.append(f'{name} exalted')
+        elif DEBILITATION.get(name) == sign:
+            parts.append(f'{name} debilitated')
+        elif sign in OWN_SIGNS.get(name, []):
+            parts.append(f'{name} in its own sign')
+    return ', '.join(parts)
+
+
+def chat_grounding(facts: Dict[str, Any]) -> str:
+    """The computed chart and the rules for answering a question from it."""
+    lines = ['COMPUTED CHART (the only source for placements and dates):', format_chart_context(facts)]
+    if lordship_line(facts):
+        lines.append(f'- House lords: {lordship_line(facts)}')
+    if dignity_line(facts):
+        lines.append(f'- Strength: {dignity_line(facts)}')
+    lines.append(
+        """
+RULES FOR THIS ANSWER:
+- Copy dasha dates exactly as written above. Give no dates for any other period.
+- When you speak of a planet listed under Strength, say so and let it shape the meaning.
+- Name a source only by an ID given to you. Never write a label such as "Bhrigu Samhita - Saturn principles".
+- Speak of past lives and karma as what the tradition teaches, never as fact about this person. Do not call people in their life enemies.
+- Do not promise results in money, health or love."""
+    )
+    return '\n'.join(lines)
 
 
 HOUSE_SIGNIFICATIONS = (
