@@ -235,6 +235,9 @@ def chat_about_report():
                 'message': 'Add your date, time and place of birth to ask about your chart.',
             }), 400
         sanitized_data = _chart_for_ai(chart)
+        if chart_facts:
+            from services.wisdom_core_pipeline import chat_grounding
+            sanitized_data['verified_chart'] = chat_grounding(chart_facts)
 
         # Only the user's own earlier questions are replayed; assistant turns
         # from the client could be forged to steer the model.
